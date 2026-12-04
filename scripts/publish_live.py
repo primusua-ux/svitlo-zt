@@ -35,7 +35,7 @@ r = subprocess.run([sys.executable, os.path.join(here, "update_outages.py"), os.
 if r.returncode == 0: os.replace(os.path.join(out, "outages.json.new"), os.path.join(out, "outages.json"))
 else: print("update_outages: помилка, лишаю попередні дані")
 
-# статистика для stats.html: перебудовується не частіше ніж раз на годину, інакше лишається попередня.
+# статистика для stats.html: перебудовується раз на годину і щоразу, коли змінився графік, інакше лишається попередня.
 # Будь-яка помилка тут не повинна зупинити публікацію графіка й аварій.
 try:
     stats_old, stats_age = None, None
@@ -43,7 +43,12 @@ try:
         old = subprocess.run(["git", "-C", root, "show", "FETCH_HEAD:stats.json"], capture_output=True)
         if old.returncode == 0:
             stats_old = old.stdout
-            try: stats_age = time.time() - json.loads(stats_old).get("generated", 0)
+            try:
+                so = json.loads(stats_old); stats_age = time.time() - so.get("generated", 0)
+                # графік змінився: статистику перебудовуємо одразу, не чекаючи години
+                sc = json.load(open(os.path.join(out, "schedule.json"), encoding="utf-8"))
+                if so.get("grid") != (sc.get("days") or {sc.get("date"): sc.get("grid")}) or so.get("source_updated") != sc.get("source_updated"):
+                    stats_age = None
             except ValueError: stats_age = None
     if stats_age is None or stats_age >= 55 * 60:
         r = subprocess.run([sys.executable, os.path.join(here, "build_stats.py"), os.path.join(root, "data"), out, os.path.join(out, "stats.json.new")])
