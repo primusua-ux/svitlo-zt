@@ -8,8 +8,13 @@ from datetime import datetime, timezone
 URL = "https://www.ztoe.com.ua/unhooking-search.php"
 OUT = sys.argv[1] if len(sys.argv) > 1 else "data/schedule.json"
 
+# Сервер обленерго кешує сторінку окремо для різних типів браузерів: для нестандартного User-Agent
+# (як був "Mozilla/5.0 (svitlo-zt schedule mirror)") він 4.12.2026 годинами віддавав старий графік
+# з новою датою оновлення. Тому видаємо себе за звичайний настільний Chrome, як більшість відвідувачів.
+UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
 def fetch():
-    req = urllib.request.Request(URL, headers={"User-Agent": "Mozilla/5.0 (svitlo-zt schedule mirror)"})
+    req = urllib.request.Request(URL, headers={"User-Agent": UA, "Cache-Control": "no-cache", "Pragma": "no-cache"})
     with urllib.request.urlopen(req, timeout=60) as r:
         return r.read().decode("cp1251", errors="replace").replace("\r", "")
 
