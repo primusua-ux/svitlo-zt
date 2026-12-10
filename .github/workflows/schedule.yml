@@ -9,6 +9,7 @@ on:
         type: boolean
         default: false
   push:
+    branches: [main]
     paths: ["scripts/update_schedule.py", ".github/workflows/schedule.yml"]
 permissions:
   contents: write
@@ -18,6 +19,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # Свіжа верхівка гілки, а не коміт, на якому запуск створено: запуск, що чекав
+          # у черзі concurrency, інакше бере застарілі дані й ловить конфлікт при записі.
+          ref: ${{ github.ref }}
       - run: python3 scripts/update_schedule.py data/schedule.json
       - name: База адрес і координати (раз на добу після 04:00 за Києвом, або вручну)
         continue-on-error: true
@@ -30,12 +35,27 @@ jobs:
             python3 scripts/build_points.py data
             echo "$TODAY" > data/addresses_updated.txt
           fi
-      - run: |
-          if [ -n "$(git status --porcelain data)" ]; then
-            git config user.name "schedule-bot"
-            git config user.email "schedule-bot@users.noreply.github.com"
-            git add -A data
-            git commit -m "Дані: оновлення $(date -u +%FT%RZ)"
-            git pull --rebase
-            git push
-          fi
+      - name: Записати дані в гілку
+        run: |
+          [ -n "$(git status --porcelain data)" ] || exit 0
+          git config user.name "schedule-bot"
+          git config user.email "schedule-bot@users.noreply.github.com"
+          git add -A data
+          git commit -q -m "Дані: оновлення $(date -u +%FT%RZ)"
+          mine=$(git rev-parse HEAD)
+          git -c core.quotePath=false diff --name-only --no-renames HEAD~1 HEAD > "$RUNNER_TEMP/changed.txt"
+          for i in 1 2 3 4 5; do
+            git push origin "HEAD:$GITHUB_REF_NAME" && exit 0
+            # Гілку встиг оновити інший запуск. Наші дані щойно згенеровані, тож кладемо
+            # змінені файли поверх свіжої гілки, а не зливаємо рядки JSON (звідси були конфлікти).
+            sleep $((i * 5))
+            git fetch -q --depth=1 origin "$GITHUB_REF_NAME"
+            git reset -q --hard FETCH_HEAD
+            while IFS= read -r f; do
+              if git cat-file -e "$mine:$f" 2>/dev/null; then git checkout "$mine" -- "$f"
+              else git rm -q --ignore-unmatch -- "$f"; fi
+            done < "$RUNNER_TEMP/changed.txt"
+            if git diff --cached --quiet; then echo "Нових змін немає"; exit 0; fi
+            git commit -q -m "Дані: оновлення $(date -u +%FT%RZ)"
+          done
+          echo "::error::Не вдалося записати дані після 5 спроб"; exit 1
